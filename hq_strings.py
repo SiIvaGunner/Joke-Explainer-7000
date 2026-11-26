@@ -2,7 +2,7 @@
 import typing
 from typing import List, NamedTuple
 from enum import Enum, auto
-import re
+import regex
 import string
 import unicodedata
 from difflib import SequenceMatcher
@@ -69,7 +69,7 @@ def extract_rip_link(text: str) -> typing.List[str]:
     # Regular expression to match links that start with "http"
     pattern = r'\b(http[^\s]+)\b'
     # Find all matches in the text
-    matches = re.findall(pattern, text)
+    matches = regex.findall(pattern, text)
     # Filter out any matches that contain "youtu"
     ret = []
     for match in matches:
@@ -84,7 +84,7 @@ def extract_playlist_id(text: str) -> str:
     Assumes it is the first YouTube link.
     """
     playlist_regex = r'(?:https?://)?(?:www\.)?(?:youtube\.com/|youtu\.be/)playlist\?list=([a-zA-Z0-9_-]+)'
-    match = re.search(playlist_regex, text)
+    match = regex.search(playlist_regex, text)
     if match:
         # Return the extracted playlist ID
         return match.group(1)
@@ -105,7 +105,7 @@ def get_raw_rip_title(text: str) -> str | None:
     Assumes the message follows the format where the rip title is after the first instance of ```
     """
     # Update: now use regex to find the first instance of "```[\n][text][\n]"
-    rip_title = re.search(r'\`\`\`\n*.*\n', text)
+    rip_title = regex.search(r'\`\`\`\n*.*\n', text)
     if rip_title is not None:
         rip_title = rip_title.group(0)
         rip_title = rip_title.replace('`', '')
@@ -152,11 +152,11 @@ def get_rip_author(text: str, message_author_name: str) -> str:
     """
     author = get_raw_rip_author(text)
     
-    if len(re.findall(r'\bby\b', author.lower())) == 0:
+    if len(regex.findall(r'\bby\b', author.lower())) == 0:
         # If "by" is not found, notify that the "author line" might be unusual
         author = author + " [Unusual Pin Format]"
 
-    elif len(re.findall(r'\bby me\b', author.lower())) > 0: 
+    elif len(regex.findall(r'\bby me\b', author.lower())) > 0: 
         # Overwrite it and do something else if the rip's author and the pinner are the same
         cleaned_author = message_author_name.split('#')[0]
         author += (f' (**{cleaned_author}**)')
@@ -169,7 +169,7 @@ def get_rip_description(text: str) -> str:
     Return the description of a rip, i.e. the part inside ```
     """
     # Use a regular expression to find text between two ``` markers
-    match = re.search(r'```(.*?)```', text, re.DOTALL)
+    match = regex.search(r'```(.*?)```', text, regex.DOTALL)
 
     if match:
         # Return the extracted text, stripping any leading/trailing whitespace
@@ -195,7 +195,7 @@ def format_message_link(guild_id: int, channel_id: int, message_id: int):
 
 def extract_discord_link(text: str) -> str:
     regex = r'(https://discord\.com/channels/\d+/\d+/\d+)'
-    match = re.search(regex, text)
+    match = regex.search(regex, text)
     if match:
         return match.group(1)
     else:
@@ -212,7 +212,7 @@ def line_contains_substring(line: str, substring: str) -> bool:
 #NOTE: (Ahmayk) does not check if input is actually an emoji
 def emoji_to_react_name_if_emoji(s: str) -> str:
     react_input = s 
-    match = re.fullmatch(r'<a?:(\w+):\d+>', react_input)
+    match = regex.fullmatch(r'<a?:(\w+):\d+>', react_input)
     if match:
         react_input = match.group(1)
     return react_input
@@ -241,7 +241,22 @@ def format_list(list: List) -> str:
         result = f'`{list}`'
     return result
 
-def parse_search_input(args: List[str]) -> ParsedSearchInput:
+class RegexSearchResult(NamedTuple):
+    is_match: bool
+    is_timeout: bool
+
+async def regex_search_safe(regex_search_key: str, text: str) -> RegexSearchResult:
+    is_match = False
+    is_timeout = False
+
+    try:
+        is_match = regex.search(regex_search_key, text, timeout=1) is not None
+    except TimeoutError:
+        is_timeout = True
+
+    return RegexSearchResult(is_match, is_timeout)
+
+async def parse_search_input(args: List[str]) -> ParsedSearchInput:
 
     is_not = False
     if "NOT" in args:
@@ -262,10 +277,17 @@ def parse_search_input(args: List[str]) -> ParsedSearchInput:
             or (key.startswith("r\"") and key.endswith("\""))
         ):
             try:
-                re.compile(key)
+                regex.compile(key)
                 regex_search_keys.append(key[2:-1])
-            except re.error:
+            except regex.error:
                 invalid_input_error_string += f'\nError: Invalid regex input: {key}'
+
+            regex_search_result = await regex_search_safe(key, "test")
+            if regex_search_result.is_timeout:
+                invalid_input_error_string += f'\nError: Regex input timed out: {key}'
+            else:
+                regex_search_keys.append(key[2:-1])
+
             to_remove.append(key)
 
     for key in to_remove:
@@ -281,22 +303,6 @@ def parse_search_input(args: List[str]) -> ParsedSearchInput:
         containing_error_string += f'regex input `{format_list(regex_search_keys)}`'
 
     return ParsedSearchInput(search_keys, regex_search_keys, is_not, containing_error_string, invalid_input_error_string)
-
-def search_with_parsed_input(text: str, parsed_search_input: ParsedSearchInput) -> bool:
-    is_valid = False
-
-    for regex_search_key in parsed_search_input.regex_search_keys:
-        is_valid |= re.search(regex_search_key, text) is not None
-
-    for key in parsed_search_input.search_keys:
-        if line_contains_substring(text, key):
-            is_valid = True
-            break
-
-    if parsed_search_input.is_not:
-        is_valid = not is_valid 
-
-    return is_valid
 
 
 class ParsedRandomInput(NamedTuple):
@@ -326,7 +332,7 @@ async def parse_random_input(args: List[str], search_type_string: str) -> Parsed
                 args = args[1:]
 
     if not len(invalid_input_error_string) and len(args):
-        parsed_search_input = parse_search_input(args)
+        parsed_search_input = await parse_search_input(args)
         invalid_input_error_string = parsed_search_input.invalid_input_error_string
 
     if len(parsed_search_input.containing_error_string):
@@ -404,8 +410,8 @@ def slugify(s: str) -> str:
     trailing whitespace, dashes, and underscores.
     """
     s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode('ascii')
-    s = re.sub(r'[^\w\s-]', '', s.lower())
-    return re.sub(r'[-\s]+', '-', s).strip('-_')
+    s = regex.sub(r'[^\w\s-]', '', s.lower())
+    return regex.sub(r'[-\s]+', '-', s).strip('-_')
 
 
 class TitleType(Enum):

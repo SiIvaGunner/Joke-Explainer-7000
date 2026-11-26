@@ -11,3 +11,4 @@ google-auth-oauthlib==1.2.2
 googleapis-common-protos==1.70.0
 curl-cffi==0.15.0
 dateparser==1.4.3
+regex==2026.9.10

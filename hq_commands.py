@@ -229,7 +229,7 @@ async def help(args: list[str], command_context: CommandContext):
 
 # ============ Roundup commands ============== #
 
-def choose_random_rips(rips: List[Rip], random_count: int, parsed_search_input: ParsedSearchInput, is_search_author: bool) -> List[int]:
+async def choose_random_rips(rips: List[Rip], random_count: int, parsed_search_input: ParsedSearchInput, is_search_author: bool) -> List[int]:
     result = []
     valid_rips = rips
     if len(parsed_search_input.search_keys) or len(parsed_search_input.regex_search_keys):
@@ -240,7 +240,7 @@ def choose_random_rips(rips: List[Rip], random_count: int, parsed_search_input: 
                 text = get_raw_rip_author(rip.text)
             else:
                 text = get_rip_title(rip.text)
-            if text and search_with_parsed_input(text, parsed_search_input):
+            if text and await search_with_parsed_input(text, parsed_search_input):
                 valid_rips.append(rip)
 
     random.shuffle(valid_rips)
@@ -249,6 +249,29 @@ def choose_random_rips(rips: List[Rip], random_count: int, parsed_search_input: 
     for i in range(clamped_count):
         result.append(valid_rips[i].message_id)
     return result
+
+
+async def search_with_parsed_input(text: str, parsed_search_input: ParsedSearchInput) -> BoolAndErrors:
+    is_valid = False
+    error_strings = []
+
+    for regex_search_key in parsed_search_input.regex_search_keys:
+        regex_search_result = await regex_search_safe(regex_search_key, text)
+        is_valid |= regex_search_result.is_match
+        if regex_search_result.is_timeout:
+            error_strings.append(f"Regex input timed out: {regex_search_key}")
+            break
+
+    for key in parsed_search_input.search_keys:
+        if line_contains_substring(text, key):
+            is_valid = True
+            break
+
+    if parsed_search_input.is_not:
+        is_valid = not is_valid 
+
+    return BoolAndErrors(is_valid, error_strings)
+
 
 #NOTE: (Ahamyk) These are flags that can be combined any which way (mostly)
 class RoundupFlag(IntFlag):
@@ -306,6 +329,7 @@ async def send_roundup(desc: RoundupDesc, command_context: CommandContext):
 
     filtered_rips = []
     valid_count = 0
+    stop_loop = False
     for rip in rips:
 
         is_valid = True 
@@ -337,13 +361,23 @@ async def send_roundup(desc: RoundupDesc, command_context: CommandContext):
             is_valid = False
             title = get_rip_title(rip.text)
             if title:
-                is_valid = search_with_parsed_input(title, desc.parsed_search_input) 
+                bool_and_errors = await search_with_parsed_input(title, desc.parsed_search_input) 
+                is_valid = bool_and_errors.result
+                if len(bool_and_errors.error_strings):
+                    error_strings.extend(bool_and_errors.error_strings)
+                    stop_loop = True
+                    break
 
         if is_valid and desc.flags & RoundupFlag.SEARCH_AUTHOR:
             is_valid = False
             author = get_rip_author(rip.text, rip.message_author_name)
             if author:
-                is_valid = search_with_parsed_input(author, desc.parsed_search_input) 
+                bool_and_errors = await search_with_parsed_input(author, desc.parsed_search_input) 
+                is_valid = bool_and_errors.result
+                if len(bool_and_errors.error_strings):
+                    error_strings.extend(bool_and_errors.error_strings)
+                    stop_loop = True
+                    break
 
         if is_valid and desc.flags & RoundupFlag.SEARCH_REACT:
             is_valid = False
@@ -360,6 +394,9 @@ async def send_roundup(desc: RoundupDesc, command_context: CommandContext):
 
         if is_valid:
             filtered_rips.append(rip)
+
+    if stop_loop:
+        return await send_and_if_errors("Command aborted", "Error:", error_strings, command_context.channel)
 
     if desc.flags & RoundupFlag.RANDOM:
         random.shuffle(filtered_rips)
@@ -550,7 +587,7 @@ async def search(args: list[str], command_context: CommandContext):
         return await send("Error: Include what you want to search for! I'll search for it in the titles of QoC rips.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
@@ -567,7 +604,7 @@ async def search(args: list[str], command_context: CommandContext):
 )
 async def emails(args: list[str], command_context: CommandContext):
     roundup_desc = RoundupDesc(flags = RoundupFlag.SEARCH_AUTHOR,
-                               parsed_search_input = parse_search_input(["email"]),
+                               parsed_search_input = await parse_search_input(["email"]),
                                not_found_message = "No emails.")
     await send_roundup(roundup_desc, command_context)
 
@@ -586,7 +623,7 @@ async def events(args: list[str], command_context: CommandContext):
         return await send("Error: Please include the event name tagged in rips.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
@@ -681,7 +718,7 @@ async def unsentfixes(args: list[str], command_context: CommandContext):
 async def unsentteamfixes(args: list[str], command_context: CommandContext):
     roundup_desc = RoundupDesc(flags = RoundupFlag.HAS_REACT_TYPE | RoundupFlag.NOT_HAS_REACT_TYPE | RoundupFlag.SEARCH_AUTHOR,
                                has_react_types = [ReactType.FIX], not_has_react_types = [ReactType.SENDBACK],
-                               parsed_search_input = parse_search_input(["NOT", "email"]),
+                               parsed_search_input = await parse_search_input(["NOT", "email"]),
                                not_found_message="No non-email unsent fixes found. Good job, team!")
     await send_roundup(roundup_desc, command_context)
 
@@ -1078,12 +1115,13 @@ async def send_suborqueue_rips(desc: SendSubOrQueueDesc, command_context: Comman
             temp_rips_all.extend(temp_rips_and_errors.rips)
 
         search_by_author = desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.RANDOM_AUTHOR 
-        selected_rip_message_ids = choose_random_rips(temp_rips_all, 
+        selected_rip_message_ids = await choose_random_rips(temp_rips_all, 
                                                     desc.parsed_random_input.random_count,
                                                     desc.parsed_random_input.parsed_search_input, 
                                                     search_by_author)
     total_count = 0
     filtered_rips: list[Rip] = []
+    stop_loop = False
     for channel in channels:
         rips_and_errors = await get_rips(channel, GetRipsDesc(typing_channel=command_context.channel))
         error_strings.extend(rips_and_errors.error_strings)
@@ -1114,9 +1152,19 @@ async def send_suborqueue_rips(desc: SendSubOrQueueDesc, command_context: Comman
                             not rip_has_react([ReactType.EMAILSENT, ReactType.ANTIMAIL], rip)
                 case SubOrQueueRipFilterType.SEARCH_TITLE:
                     if rip_title:
-                        is_valid = search_with_parsed_input(rip_title, desc.parsed_search_input) 
+                        bool_and_errors = await search_with_parsed_input(rip_title, desc.parsed_search_input) 
+                        is_valid = bool_and_errors.result
+                        if len(bool_and_errors.error_strings):
+                            error_strings.extend(bool_and_errors.error_strings)
+                            stop_loop = True
+                            break
                 case SubOrQueueRipFilterType.SEARCH_AUTHOR:
-                    is_valid = search_with_parsed_input(rip_author, desc.parsed_search_input) 
+                    bool_and_errors = await search_with_parsed_input(rip_author, desc.parsed_search_input) 
+                    is_valid = bool_and_errors.result
+                    if len(bool_and_errors.error_strings):
+                        error_strings.extend(bool_and_errors.error_strings)
+                        stop_loop = True
+                        break
                 case SubOrQueueRipFilterType.SCOUT:
                     is_valid = False
                     if rip_title:
@@ -1139,6 +1187,12 @@ async def send_suborqueue_rips(desc: SendSubOrQueueDesc, command_context: Comman
 
             if is_valid:
                 filtered_rips.append(rip)
+
+        if stop_loop:
+            break
+
+    if stop_loop:
+        return await send_and_if_errors("Command aborted", "Error:", error_strings, command_context.channel)
 
     display_rect_name = "" 
     if desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.SEARCH_REACTION:
@@ -1175,7 +1229,7 @@ async def search_subs(args: list[str], command_context: CommandContext):
         return await send("Error: Include what you want to search for! I'll search for it in the titles of submitted rips.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
@@ -1200,7 +1254,7 @@ async def event_subs(args: list[str], command_context: CommandContext):
         return await send("Error: Please include the event name tagged in submitted rips.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
@@ -1395,7 +1449,7 @@ async def search_q(args: list[str], command_context: CommandContext):
         return await send("Error: Include what you want to search for! I'll search for it in the titles of accepted queued rips.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
@@ -1420,7 +1474,7 @@ async def event_q(args: list[str], command_context: CommandContext):
         return await send("Error: Please include the event name tagged in queued rips.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
@@ -1491,7 +1545,7 @@ async def scout(args: list[str], command_context: CommandContext):
         return await send("Error: Please provide a prefix. I'll find approved rips that start with it.", \
                            command_context.channel)
 
-    parsed_search_input = parse_search_input(args)
+    parsed_search_input = await parse_search_input(args)
     if len(parsed_search_input.invalid_input_error_string):
         return await send(parsed_search_input.invalid_input_error_string, command_context.channel)
 
