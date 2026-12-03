@@ -194,8 +194,7 @@ def format_message_link(guild_id: int, channel_id: int, message_id: int):
 
 
 def extract_discord_link(text: str) -> str:
-    regex = r'(https://discord\.com/channels/\d+/\d+/\d+)'
-    match = regex.search(regex, text)
+    match = regex.search(r'(https://discord\.com/channels/\d+/\d+/\d+)', text)
     if match:
         return match.group(1)
     else:
