@@ -285,7 +285,8 @@ class RoundupFlag(IntFlag):
     RANDOM = auto()
     SEARCH_TITLE = auto()
     SEARCH_AUTHOR = auto()
-    SEARCH_REACT = auto()
+    HAS_REACT_NAME = auto()
+    NOT_HAS_REACT_NAME = auto()
     OVERDUE = auto()
     NET_CHECKS = auto()
     HELPQOC = auto()
@@ -299,7 +300,7 @@ class RoundupDesc(NamedTuple):
     user_react_check_types: list[UserReactCheckType] = [] 
     not_user_react_check_types: list[UserReactCheckType] = [] 
     parsed_search_input: ParsedSearchInput = ParsedSearchInput([], [], False, "", "") 
-    search_react_name: str = "" 
+    react_name: str = "" 
     not_found_message: str = ""
     parsed_random_input: ParsedRandomInput = ParsedRandomInput(0, ParsedSearchInput([], [], False, "", ""), "", False, "")
     net_checks_num: int = 0
@@ -379,11 +380,18 @@ async def send_roundup(desc: RoundupDesc, command_context: CommandContext):
                     stop_loop = True
                     break
 
-        if is_valid and desc.flags & RoundupFlag.SEARCH_REACT:
+        if is_valid and desc.flags & RoundupFlag.HAS_REACT_NAME:
             is_valid = False
             for react in rip.reacts:
-                if desc.search_react_name == react.name:
+                if desc.react_name == react.name:
                     is_valid = True 
+                    break
+
+        if is_valid and desc.flags & RoundupFlag.NOT_HAS_REACT_NAME:
+            is_valid = True 
+            for react in rip.reacts:
+                if desc.react_name == react.name:
+                    is_valid = False 
                     break
 
         if is_valid and desc.flags & RoundupFlag.OVERDUE:
@@ -782,7 +790,7 @@ async def stops(args: list[str], command_context: CommandContext):
 
 @command(
     command_type=CommandType.QOC,
-    format="<emoji>",
+    format="[NOT] <emoji>",
     brief="Show QoC rips with an inputted react",
     examples=[":fire:", ":qoc:", ":sob:"],
     aliases=["has_react"]
@@ -792,11 +800,17 @@ async def hasreact(args: list[str], command_context: CommandContext):
     if not len(args): 
         return await send("Error: Please include an emoji to search for. I'll show rips reacted by that emoji", command_context.channel)
 
-    react_input = emoji_to_react_name_if_emoji(args[0])
+    if len(args) == 1 and args[0] == "NOT": 
+        return await send("Huh? NOT what? Put an emoji too.", command_context.channel)
 
-    roundup_desc = RoundupDesc(flags = RoundupFlag.SEARCH_REACT,
-                               search_react_name = react_input,
-                               not_found_message=f'No rips with {args[0]} found.')
+    parsed_emoji_input = parse_emoji_input(args)
+    flags = RoundupFlag.HAS_REACT_NAME
+    if parsed_emoji_input.is_not:
+        flags = RoundupFlag.NOT_HAS_REACT_NAME
+
+    roundup_desc = RoundupDesc(flags = flags,
+                               react_name = parsed_emoji_input.react_name,
+                               not_found_message = parsed_emoji_input.not_found_message)
     await send_roundup(roundup_desc, command_context)
 
 @command(
@@ -1056,7 +1070,8 @@ async def count_subs(args: list[str], command_context: CommandContext):
 class SubOrQueueRipFilterType(Enum):
     NULL = auto()
     HASREACT = auto()
-    SEARCH_REACTION = auto()
+    HAS_REACT_NAME = auto()
+    NOT_HAS_REACT_NAME = auto()
     UNSENT = auto()
     SEARCH_TITLE = auto()
     SEARCH_AUTHOR = auto()
@@ -1142,10 +1157,16 @@ async def send_suborqueue_rips(desc: SendSubOrQueueDesc, command_context: Comman
             match(desc.suborqueue_rip_filter_type):
                 case SubOrQueueRipFilterType.HASREACT:
                     is_valid = rip_has_react([desc.reaction_type], rip)
-                case SubOrQueueRipFilterType.SEARCH_REACTION:
+                case SubOrQueueRipFilterType.HAS_REACT_NAME:
                     for react in rip.reacts:
                         if desc.react_name == react.name:
                             is_valid = True 
+                            break
+                case SubOrQueueRipFilterType.NOT_HAS_REACT_NAME:
+                    is_valid = True 
+                    for react in rip.reacts:
+                        if desc.react_name == react.name:
+                            is_valid = False 
                             break
                 case SubOrQueueRipFilterType.UNSENT:
                     is_valid = line_contains_substring(rip_author, 'email') and \
@@ -1195,7 +1216,10 @@ async def send_suborqueue_rips(desc: SendSubOrQueueDesc, command_context: Comman
         return await send_and_if_errors("Command aborted", "Error:", error_strings, command_context.channel)
 
     display_rect_name = "" 
-    if desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.SEARCH_REACTION:
+    if (
+        desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.HAS_REACT_NAME
+        or desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.NOT_HAS_REACT_NAME
+    ):
         display_rect_name = desc.react_name
 
     channel_id_order = []
@@ -1310,7 +1334,7 @@ async def randomevent_sub(args: list[str], command_context: CommandContext):
 
 @command(
     command_type=CommandType.SUBS,
-    format="<emoji>",
+    format="[NOT] <emoji>",
     public=True,
     brief="Show submitted rips with an inputted react",
     aliases=["hasreact_subs", "has_react_sub", "has_react_subs"],
@@ -1321,11 +1345,18 @@ async def hasreact_sub(args: list[str], command_context: CommandContext):
     if not len(args): 
         return await send("Error: Please include an emoji to search for. I'll show submitted rips reacted by that emoji", command_context.channel)
 
-    react_input = emoji_to_react_name_if_emoji(args[0])
+    if len(args) == 1 and args[0] == "NOT": 
+        return await send("Huh? NOT what? Put an emoji too.", command_context.channel)
 
-    desc = SendSubOrQueueDesc(suborqueue_rip_filter_type = SubOrQueueRipFilterType.SEARCH_REACTION, \
+    parsed_emoji_input = parse_emoji_input(args)
+    suborqueue_filter_type = SubOrQueueRipFilterType.HAS_REACT_NAME
+    if parsed_emoji_input.is_not:
+        suborqueue_filter_type = SubOrQueueRipFilterType.NOT_HAS_REACT_NAME
+
+    desc = SendSubOrQueueDesc(suborqueue_rip_filter_type = suborqueue_filter_type, \
                               channel_types = ['SUBS', 'SUBS_PIN', 'SUBS_THREAD'], \
-                              react_name = react_input)
+                              react_name = parsed_emoji_input.react_name,
+                              not_found_message = parsed_emoji_input.not_found_message)
     await send_suborqueue_rips(desc, command_context)
 
 
@@ -1488,7 +1519,7 @@ async def event_q(args: list[str], command_context: CommandContext):
 @command(
     command_type=CommandType.QUEUE,
     public=True,
-    format="<emoji>",
+    format="[NOT] <emoji>",
     brief="Show queued rips with an inputted react",
     examples=[":fire:", ":check:", ":sob:"],
     aliases=["has_react_q"]
@@ -1498,11 +1529,18 @@ async def hasreact_q(args: list[str], command_context: CommandContext):
     if not len(args): 
         return await send("Error: Please include an emoji to search for. I'll show queued rips reacted by that emoji", command_context.channel)
 
-    react_input = emoji_to_react_name_if_emoji(args[0])
+    if len(args) == 1 and args[0] == "NOT": 
+        return await send("Huh? NOT what? Put an emoji too.", command_context.channel)
 
-    desc = SendSubOrQueueDesc(suborqueue_rip_filter_type = SubOrQueueRipFilterType.SEARCH_REACTION, \
+    parsed_emoji_input = parse_emoji_input(args)
+    suborqueue_filter_type = SubOrQueueRipFilterType.HAS_REACT_NAME
+    if parsed_emoji_input.is_not:
+        suborqueue_filter_type = SubOrQueueRipFilterType.NOT_HAS_REACT_NAME
+
+    desc = SendSubOrQueueDesc(suborqueue_rip_filter_type = suborqueue_filter_type, \
                               channel_types = ['QUEUE'], \
-                              react_name = react_input)
+                              react_name = parsed_emoji_input.react_name,
+                              not_found_message = parsed_emoji_input.not_found_message)
     await send_suborqueue_rips(desc, command_context)
 
 

@@ -304,6 +304,31 @@ async def parse_search_input(args: List[str]) -> ParsedSearchInput:
     return ParsedSearchInput(search_keys, regex_search_keys, is_not, containing_error_string, invalid_input_error_string)
 
 
+class ParsedEmojiInput(NamedTuple):
+    react_name: str
+    is_not: bool
+    not_found_message: str
+
+def parse_emoji_input(args: List[str]) -> ParsedEmojiInput:
+
+    is_not = False
+    if "NOT" in args:
+        is_not = True
+        args.remove("NOT")
+
+    react_name = "" 
+    if len(args):
+        react_name = emoji_to_react_name_if_emoji(args[0])
+
+    not_found_message = f'No rips with {react_name} found.'
+    if is_not:
+        not_found_message = f'Wow...no rips without {react_name} found.'
+    if not len(react_name):
+        not_found_message = f'Huh?'
+
+    return ParsedEmojiInput(react_name, is_not, not_found_message)
+
+
 class ParsedRandomInput(NamedTuple):
     random_count: int
     parsed_search_input: ParsedSearchInput 
