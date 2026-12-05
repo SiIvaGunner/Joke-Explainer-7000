@@ -1216,10 +1216,7 @@ async def send_suborqueue_rips(desc: SendSubOrQueueDesc, command_context: Comman
         return await send_and_if_errors("Command aborted", "Error:", error_strings, command_context.channel)
 
     display_rect_name = "" 
-    if (
-        desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.HAS_REACT_NAME
-        or desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.NOT_HAS_REACT_NAME
-    ):
+    if desc.suborqueue_rip_filter_type == SubOrQueueRipFilterType.HAS_REACT_NAME:
         display_rect_name = desc.react_name
 
     channel_id_order = []
