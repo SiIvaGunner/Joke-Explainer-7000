@@ -860,14 +860,18 @@ async def format_suborqueue_rips(rips: list[Rip], channel_id_order: list[int], i
                     ReactType.CALENDAR,
                 ]
 
-                display_react_type = react_name_to_react_type(included_react_name)
-                if display_react_type not in shown_react_types:
-                    text += f"{display_emoji} "
-
-                for react_type in shown_react_types:
-                    if rip_has_react([react_type], rip):
-                        react = react_type_to_react(react_type, guild)
+                # TEMPORARY HACK: (Ahmayk) Display all reacts
+                for react in rip.reacts:
                         text += f"{react.string} "
+
+                # display_react_type = react_name_to_react_type(included_react_name)
+                # if display_react_type not in shown_react_types:
+                #     text += f"{display_emoji} "
+
+                # for react_type in shown_react_types:
+                #     if rip_has_react([react_type], rip):
+                #         react = react_type_to_react(react_type, guild)
+                #         text += f"{react.string} "
 
                 rip_title = get_rip_title(rip.text)
                 rip_link = format_message_link(guild.id, rip.channel_id, rip.message_id)
